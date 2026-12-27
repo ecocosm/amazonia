@@ -92,14 +92,21 @@ jobs:
           def is_www(name):
               return name.rstrip(".") == f"www.{DOMAIN}"
 
+          def is_wildcard(name):
+              return name.rstrip(".") == f"*.{DOMAIN}"
+
           def is_old_or_current(record):
               name = record.get("name", "")
               rtype = record.get("type")
               content = record.get("content", "").rstrip(".")
               if is_root(name) and rtype in ("A", "AAAA"):
                   return content in PORKBUN_PARKING_A | set(GITHUB_A) | set(GITHUB_AAAA)
+              if is_root(name) and rtype == "ALIAS":
+                  return content == PORKBUN_PARKING_CNAME
               if is_www(name) and rtype == "CNAME":
                   return content in {PORKBUN_PARKING_CNAME, GITHUB_CNAME}
+              if is_wildcard(name) and rtype == "CNAME":
+                  return content == PORKBUN_PARKING_CNAME
               return False
 
           remaining = []
