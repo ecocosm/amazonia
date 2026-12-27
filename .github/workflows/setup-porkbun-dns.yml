@@ -1,0 +1,152 @@
+name: Configure last.earth DNS on Porkbun
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update-dns:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Point last.earth at GitHub Pages
+        env:
+          PORKBUN_API_KEY: ${{ secrets.PORKBUN_API_KEY }}
+          PORKBUN_SECRET_KEY: ${{ secrets.PORKBUN_SECRET_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.request
+
+          DOMAIN = "last.earth"
+          API = "https://api.porkbun.com/api/json/v3"
+          AUTH = {
+              "apikey": os.environ["PORKBUN_API_KEY"],
+              "secretapikey": os.environ["PORKBUN_SECRET_KEY"],
+          }
+
+          PORKBUN_PARKING_A = {"207.207.210.23", "207.207.210.36", "207.207.210.50"}
+          PORKBUN_PARKING_CNAME = "uixie.porkbun.com"
+          GITHUB_A = [
+              "185.199.108.153",
+              "185.199.109.153",
+              "185.199.110.153",
+              "185.199.111.153",
+          ]
+          GITHUB_AAAA = [
+              "2606:50c0:8000::153",
+              "2606:50c0:8001::153",
+              "2606:50c0:8002::153",
+              "2606:50c0:8003::153",
+          ]
+          GITHUB_CNAME = "ecocosm.github.io"
+
+          DESIRED = [
+              ("", "A", ip) for ip in GITHUB_A
+          ] + [
+              ("", "AAAA", ip) for ip in GITHUB_AAAA
+          ] + [
+              ("www", "CNAME", GITHUB_CNAME)
+          ]
+
+          def call(path, payload=None):
+              body = dict(AUTH)
+              if payload:
+                  body.update(payload)
+              req = urllib.request.Request(
+                  API + path,
+                  data=json.dumps(body).encode(),
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      data = json.loads(resp.read().decode())
+              except urllib.error.HTTPError as exc:
+                  detail = exc.read().decode(errors="replace")
+                  print(f"Porkbun API error on {path}: HTTP {exc.code}: {detail}", file=sys.stderr)
+                  sys.exit(1)
+              if data.get("status") != "SUCCESS":
+                  print(f"Porkbun API error on {path}: {json.dumps(data)}", file=sys.stderr)
+                  sys.exit(1)
+              return data
+
+          ping = call("/ping")
+          print("Authenticated with Porkbun; key scopes:", ping.get("scopes"))
+
+          records = call(f"/dns/retrieve/{DOMAIN}").get("records", [])
+          print("Existing records:")
+          for record in records:
+              print(
+                  f"  id={record.get('id')} name={record.get('name')!r} "
+                  f"type={record.get('type')} content={record.get('content')!r}"
+              )
+
+          def is_root(name):
+              return name.rstrip(".") == DOMAIN
+
+          def is_www(name):
+              return name.rstrip(".") == f"www.{DOMAIN}"
+
+          def is_old_or_current(record):
+              name = record.get("name", "")
+              rtype = record.get("type")
+              content = record.get("content", "").rstrip(".")
+              if is_root(name) and rtype in ("A", "AAAA"):
+                  return content in PORKBUN_PARKING_A | set(GITHUB_A) | set(GITHUB_AAAA)
+              if is_www(name) and rtype == "CNAME":
+                  return content in {PORKBUN_PARKING_CNAME, GITHUB_CNAME}
+              return False
+
+          remaining = []
+          for record in records:
+              if is_old_or_current(record):
+                  print(f"Deleting record id={record.get('id')} {record.get('type')} {record.get('name')} -> {record.get('content')}")
+                  call(f"/dns/delete/{DOMAIN}/{record.get('id')}")
+              else:
+                  remaining.append(record)
+
+          existing = {
+              (r.get("name", "").rstrip("."), r.get("type"), r.get("content", "").rstrip("."))
+              for r in remaining
+          }
+
+          for name, rtype, content in DESIRED:
+              record_name = f"{name}.{DOMAIN}" if name else DOMAIN
+              key = (record_name, rtype, content)
+              if key in existing:
+                  print(f"Already present: {rtype} {record_name} -> {content}")
+                  continue
+              print(f"Creating: {rtype} {record_name} -> {content}")
+              call(f"/dns/create/{DOMAIN}", {
+                  "name": name,
+                  "type": rtype,
+                  "content": content,
+              })
+
+          final_records = call(f"/dns/retrieve/{DOMAIN}").get("records", [])
+          print("Final records:")
+          for record in final_records:
+              print(
+                  f"  id={record.get('id')} name={record.get('name')!r} "
+                  f"type={record.get('type')} content={record.get('content')!r}"
+              )
+
+          found = {
+              (r.get("name", "").rstrip("."), r.get("type"), r.get("content", "").rstrip("."))
+              for r in final_records
+          }
+          missing = [
+              (f"{name}.{DOMAIN}" if name else DOMAIN, rtype, content)
+              for name, rtype, content in DESIRED
+              if (f"{name}.{DOMAIN}" if name else DOMAIN, rtype, content) not in found
+          ]
+          if missing:
+              print(f"Missing expected records: {missing}", file=sys.stderr)
+              sys.exit(1)
+          print("All GitHub Pages DNS records are in place.")
+          PY
