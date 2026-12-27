@@ -420,6 +420,7 @@
       </div>
     </div>
 
+    <script src="config.js"></script>
     <script>
       // Map Setup
 
@@ -458,8 +459,7 @@
       const dataAttribution = `Data © <a href="https://plataforma.brasil.mapbiomas.org" target="_blank" class="attribution-link">MapBiomas Brasil</a>`;
 
       // Initialize the map
-      mapboxgl.accessToken =
-        "__MAPBOX_ACCESS_TOKEN__";
+      mapboxgl.accessToken = window.MAPBOX_ACCESS_TOKEN;
 
       const map = new mapboxgl.Map({
         container: "map", // container id
