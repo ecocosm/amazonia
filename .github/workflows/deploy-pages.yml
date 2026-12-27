@@ -28,7 +28,7 @@ jobs:
           MAPBOX_ACCESS_TOKEN: ${{ secrets.MAPBOX_ACCESS_TOKEN }}
         run: |
           mkdir -p _site
-          cp -R index.html amazonia.html amazonia.css amazonia.js images _site/
+          cp -R CNAME index.html amazonia.html amazonia.css amazonia.js images _site/
           printf 'window.MAPBOX_ACCESS_TOKEN = "%s";\n' "$MAPBOX_ACCESS_TOKEN" > _site/config.js
 
       - uses: actions/configure-pages@v5
